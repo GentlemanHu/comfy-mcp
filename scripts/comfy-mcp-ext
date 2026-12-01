@@ -1,0 +1,23 @@
+#!/bin/sh
+# Launcher for comfy-mcp with HTTPS + HTTP Basic Auth remote support.
+#
+# This file is NEW relative to upstream (upstream has no such script), so it
+# never takes part in an upstream merge conflict. It adds no tools and changes
+# no upstream code: it only rewrites the environment, then runs upstream's
+# comfy-mcp entry point untouched.
+#
+# Configure exactly as upstream documents, plus COMFYUI_AUTH for credentials:
+#   COMFYUI_URL=https://host.example            (or COMFYUI_HOST/COMFYUI_PORT)
+#   COMFYUI_AUTH=user:password                  (optional Basic Auth)
+set -eu
+
+repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+
+if [ -x "$repo_root/.venv/bin/python" ]; then
+    python_bin="$repo_root/.venv/bin/python"
+else
+    python_bin=python3
+fi
+
+PYTHONPATH="$repo_root/src${PYTHONPATH:+:$PYTHONPATH}" \
+    exec "$python_bin" -c 'import sys; from comfy_mcp_ext.cli import main; sys.exit(main())'

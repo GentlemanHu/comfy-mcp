@@ -1,0 +1,37 @@
+name: Upstream Sync
+
+permissions:
+  contents: write
+
+on:
+  schedule:
+    - cron: "0 */12 * * *"   # 每 12 小时自动同步一次
+  workflow_dispatch:
+
+jobs:
+  sync_latest_from_upstream:
+    name: Sync latest commits from upstream repo
+    runs-on: ubuntu-latest
+    if: ${{ github.event.repository.fork }}
+    steps:
+      - name: Checkout target repo
+        uses: actions/checkout@v4
+
+      - name: Sync upstream changes
+        id: sync
+        uses: aormsby/Fork-Sync-With-Upstream-action@v3.4
+        with:
+          upstream_sync_repo: Comfy-Org/comfy-mcp
+          upstream_sync_branch: main
+          target_sync_branch: main
+          target_repo_token: ${{ secrets.GITHUB_TOKEN }}
+          git_config_user: "GH Action - Upstream Sync"
+          git_config_email: "action@github.com"
+          test_mode: false
+
+      - name: Sync result
+        if: failure()
+        run: |
+          ech  "[Error] 自动同步失败：通常是上游改动了 workflow 文件导致 GitHub 暂停了定时任务。"
+          echo "[Error] 请到 GitHub 仓库页面手动点击 'Sync fork' 一次后，自动同步会恢复。"
+          exit 1
