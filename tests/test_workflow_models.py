@@ -56,6 +56,20 @@ REPORT = {
 }
 
 
+# What `workflow_models` hands back for REPORT's row: the folder by `model_type`, so
+# comfy-cli asks the running ComfyUI (Desktop included) where it goes.
+TYPED_MISSING = [
+    {
+        **REPORT["missing"][0],
+        "download": {
+            "url": "https://example.com/RealESRGAN_x2.pth",
+            "filename": "RealESRGAN_x2.pth",
+            "model_type": "upscale_models",
+        },
+    }
+]
+
+
 def _subcommand(cmd: list[str]) -> list[str]:
     return cmd[cmd.index("workflow") :]
 
@@ -65,7 +79,7 @@ def test_passthrough_argv_and_report(patched_run):
 
     result = server.workflow_models("wf.json")
 
-    assert result == REPORT
+    assert result == {**REPORT, "missing": TYPED_MISSING}
     cmd = calls[0]["cmd"]
     assert cmd[1:4] == ["--json", "--where", "local"]
     assert _subcommand(cmd) == ["workflow", "models", "wf.json"]
@@ -106,7 +120,7 @@ def test_configured_target_is_forwarded_and_noted(patched_run, monkeypatch):
     note = result["comfy_target_note"]
     assert note["host"] == "gpu.example"
     assert "download_model" in note["note"]
-    assert result["missing"] == REPORT["missing"]
+    assert result["missing"] == TYPED_MISSING
 
 
 def test_discovered_desktop_port_is_forwarded_with_a_download_caveat(
@@ -153,11 +167,42 @@ def test_plain_local_default_is_returned_untouched(patched_run):
     assert "download_note" not in result and "comfy_target_note" not in result
 
 
-def test_download_rows_are_download_model_arguments():
+def test_download_rows_are_download_model_arguments(patched_run):
     """``missing[].download`` must splat into ``download_model`` unchanged."""
+    patched_run(envelope(data=REPORT))
+    result = server.workflow_models("wf.json")
     params = inspect.signature(server.download_model).parameters
-    for key in REPORT["missing"][0]["download"]:
+    for key in result["missing"][0]["download"]:
         assert key in params
+
+
+@pytest.mark.parametrize(
+    "download",
+    [
+        # Not `models/<folder>`: whatever comfy-cli offered is relayed as is.
+        {
+            "url": "https://e.x/a.pth",
+            "relative_path": "models/other",
+            "filename": "a.pth",
+        },
+        None,
+    ],
+)
+def test_only_a_models_folder_row_is_rewritten(patched_run, download):
+    row = {**REPORT["missing"][0], "download": download}
+    patched_run(envelope(data={**REPORT, "missing": [row]}))
+
+    result = server.workflow_models("wf.json")
+
+    assert result["missing"] == [row]
+
+
+def test_saved_catalog_rows_are_typed_too(patched_run):
+    patched_run(envelope(data=REPORT))
+
+    result = server.workflow_models("wf.json", object_info_path="oi.json")
+
+    assert result["missing"] == TYPED_MISSING
 
 
 def test_missing_verb_names_the_release(patched_run):
@@ -174,6 +219,47 @@ def test_missing_verb_names_the_release(patched_run):
         server.workflow_models("wf.json")
 
     assert "1.31.0" in str(ei.value)
+
+
+def test_missing_verb_names_the_release_on_an_enveloped_usage_error(patched_run):
+    """comfy-cli 1.25.0+ wraps Click's rejection in a ``usage_error`` envelope.
+
+    Measured on the published 1.30.0 wheel: exit 2, ``ok: false``, code
+    ``usage_error``, message ``No such command 'models'.`` Before this case the
+    upgrade text was unreachable on every comfy-cli from 1.25.0 to 1.30.0.
+    """
+    patched_run(
+        envelope(
+            ok=False,
+            error={
+                "code": "usage_error",
+                "message": "No such command 'models'.",
+                "hint": "run `comfy workflow --help` for the accepted arguments and options",
+            },
+        ),
+        returncode=2,
+    )
+
+    with pytest.raises(server.ComfyCliError, match="workflow_models unavailable") as ei:
+        server.workflow_models("wf.json")
+
+    assert "1.31.0" in str(ei.value)
+
+
+def test_a_relayed_phrase_under_another_code_is_not_a_missing_verb(patched_run):
+    """Only comfy-cli's own ``usage_error`` envelope counts, not any exit-2 envelope."""
+    patched_run(
+        envelope(
+            ok=False,
+            error={"code": "cql_no_graph", "message": "No such command 'models'."},
+        ),
+        returncode=2,
+    )
+
+    with pytest.raises(server.ComfyCliError) as ei:
+        server.workflow_models("wf.json")
+
+    assert "unavailable" not in str(ei.value)
 
 
 def test_echoed_path_is_not_mistaken_for_a_missing_verb(patched_run):
